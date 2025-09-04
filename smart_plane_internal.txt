@@ -1,0 +1,637 @@
+# LookAtni Code - Gerado automaticamente
+# Data: 2025-08-22T16:11:08.870Z
+# Fonte: ./
+# Total de arquivos: 14
+
+/// authentication/auth_manager.go ///
+package authentication
+
+import (
+	"crypto/rsa"
+	"fmt"
+	"time"
+
+	"github.com/golang-jwt/jwt/v4"
+	"github.com/google/uuid"
+	fsi "github.com/rafa-mori/gobe/factory/security"
+	"github.com/rafa-mori/smart_plane/logger"
+)
+
+type AuthManager struct {
+	privKey               *rsa.PrivateKey
+	pubKey                *rsa.PublicKey
+	refreshSecret         string
+	idExpirationSecs      int64
+	refreshExpirationSecs int64
+}
+
+func NewAuthManager(certService fsi.CertService) (*AuthManager, error) {
+	privKey, err := certService.GetPrivateKey()
+	if err != nil {
+		logger.Log("error", fmt.Sprintf("Failed to load private key: %v", err))
+		return nil, err
+	}
+
+	pubKey, err := certService.GetPublicKey()
+	if err != nil {
+		logger.Log("error", fmt.Sprintf("Failed to load public key: %v", err))
+		return nil, err
+	}
+
+	return &AuthManager{
+		privKey:               privKey,
+		pubKey:                pubKey,
+		refreshSecret:         "default_refresh_secret", // Replace with a secure secret
+		idExpirationSecs:      3600,                     // 1 hour
+		refreshExpirationSecs: 604800,                   // 7 days
+	}, nil
+}
+
+func (am *AuthManager) GenerateIDToken(userID string) (string, error) {
+	claims := jwt.RegisteredClaims{
+		Subject:   userID,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Duration(am.idExpirationSecs) * time.Second)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
+		ID:        uuid.New().String(),
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	return token.SignedString(am.privKey)
+}
+
+func (am *AuthManager) GenerateRefreshToken(userID string) (string, error) {
+	claims := jwt.RegisteredClaims{
+		Subject:   userID,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Duration(am.refreshExpirationSecs) * time.Second)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
+		ID:        uuid.New().String(),
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return token.SignedString([]byte(am.refreshSecret))
+}
+
+func (am *AuthManager) ValidateIDToken(tokenString string) (*jwt.RegisteredClaims, error) {
+	token, err := jwt.ParseWithClaims(tokenString, &jwt.RegisteredClaims{}, func(token *jwt.Token) (interface{}, error) {
+		return am.pubKey, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	claims, ok := token.Claims.(*jwt.RegisteredClaims)
+	if !ok || !token.Valid {
+		return nil, fmt.Errorf("invalid token")
+	}
+
+	return claims, nil
+}
+
+func (am *AuthManager) ValidateRefreshToken(tokenString string) (*jwt.RegisteredClaims, error) {
+	token, err := jwt.ParseWithClaims(tokenString, &jwt.RegisteredClaims{}, func(token *jwt.Token) (interface{}, error) {
+		return []byte(am.refreshSecret), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	claims, ok := token.Claims.(*jwt.RegisteredClaims)
+	if !ok || !token.Valid {
+		return nil, fmt.Errorf("invalid token")
+	}
+
+	return claims, nil
+}
+
+/// authentication/integration_ideas.md ///
+
+
+/// interfaces/coin_base.go ///
+package interfaces
+
+import "github.com/hyperledger/fabric-contract-api-go/contractapi"
+
+type ICoinBase interface {
+	PutCoinBase(ctx contractapi.TransactionContextInterface, id string, amount int, from string, to string) error
+	GetCoinBase(ctx contractapi.TransactionContextInterface, id string) (ICoinBase, error)
+	DeleteCoinBase(ctx contractapi.TransactionContextInterface, id string) error
+	CoinBaseExists(ctx contractapi.TransactionContextInterface, id string) (bool, error)
+	HistoryCoinBase(ctx contractapi.TransactionContextInterface, id string) ([]ICoinBase, error)
+}
+
+/// interfaces/documents.go ///
+package interfaces
+
+import "github.com/hyperledger/fabric-contract-api-go/contractapi"
+
+type IDocumentBase interface {
+	CreateDocument(ctx contractapi.TransactionContextInterface, id string, hash string, owner string, timestamp string) error
+	GetDocument(ctx contractapi.TransactionContextInterface, id string) (IDocumentBase, error)
+	UpdateDocument(ctx contractapi.TransactionContextInterface, id string, newOwner string) error
+	DeleteDocument(ctx contractapi.TransactionContextInterface, id string) error
+	ValidateDocument(ctx contractapi.TransactionContextInterface, id string) error
+	DocumentExists(ctx contractapi.TransactionContextInterface, id string) (bool, error)
+}
+
+/// interfaces/identities.go ///
+package interfaces
+
+import "github.com/hyperledger/fabric-contract-api-go/contractapi"
+
+type IIdentityBase interface {
+	CreateUser(ctx contractapi.TransactionContextInterface, id string, role string) error
+	GetUser(ctx contractapi.TransactionContextInterface, id string) (IIdentityBase, error)
+	ValidateUser(ctx contractapi.TransactionContextInterface, id string) error
+	UserExists(ctx contractapi.TransactionContextInterface, id string) (bool, error)
+}
+
+/// interfaces/mutexes.go ///
+package interfaces
+
+import "time"
+
+type IMutexes interface {
+	MuLock()
+	MuUnlock()
+	MuRLock()
+	MuRUnlock()
+	MuTryLock() bool
+	MuTryRLock() bool
+
+	MuWaitCond()
+	MuSignalCond()
+	MuBroadcastCond()
+
+	GetMuSharedCtx() any
+	SetMuSharedCtx(ctx any)
+	GetMuSharedCtxValidate() func(any) (bool, error)
+	SetMuSharedCtxValidate(validate func(any) (bool, error))
+	MuWaitCondWithTimeout(timeout time.Duration) bool
+
+	MuAdd(delta int)
+	MuDone()
+	MuWait()
+}
+
+/// interfaces/validation.go ///
+package interfaces
+
+type IValidation[T any] interface {
+	CheckIfWillValidate() bool
+	Validate(value *T, args ...any) IValidationResult
+	AddValidator(validator IValidationFunc[T]) error
+	RemoveValidator(priority int) error
+	GetValidator(priority int) (any, error)
+	GetValidators() map[int]IValidationFunc[T]
+	GetResults() map[int]IValidationResult
+	ClearResults()
+	IsValid() bool
+}
+
+/// interfaces/validation_func.go ///
+package interfaces
+
+type IValidationFunc[T any] interface {
+	GetPriority() int
+	SetPriority(priority int)
+	GetFunction() func(value *T, args ...any) IValidationResult
+	SetFunction(function func(value *T, args ...any) IValidationResult)
+	GetResult() IValidationResult
+	SetResult(result IValidationResult)
+}
+
+/// interfaces/validation_result.go ///
+package interfaces
+
+import "github.com/google/uuid"
+
+type IValidationResult interface {
+	String() string
+	GetID() uuid.UUID
+	GetName() string
+	GetIsValid() bool
+	GetMessage() string
+	GetError() error
+	GetMetadata(key string) (any, bool)
+	SetMetadata(key string, value any)
+	GetAllMetadataKeys() []string
+}
+
+/// smart_contracts/abstract.go ///
+package smart_contracts
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/hyperledger/fabric-chaincode-go/shim"
+	"github.com/hyperledger/fabric-contract-api-go/contractapi"
+)
+
+type BaseContract[T any] struct {
+	contractapi.Contract
+}
+
+func (bc *BaseContract[T]) Put(ctx contractapi.TransactionContextInterface, id string, data T) (bool, error) {
+	stateJSON, err := readState(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("erro ao ler estado: %v", err)
+	}
+	if stateJSON != nil {
+		// If the state already exists, return true and an error
+		return true, fmt.Errorf("data already registered")
+	}
+	txJSON, err := json.Marshal(data)
+	if err != nil {
+		return false, fmt.Errorf("erro ao serializar dados: %v", err)
+	}
+	if err := ctx.GetStub().PutState(id, txJSON); err != nil {
+		return false, fmt.Errorf("erro ao gravar estado: %v", err)
+	} else {
+		return true, nil
+	}
+}
+
+func (bc *BaseContract[T]) Get(ctx contractapi.TransactionContextInterface, id string) (T, error) {
+	if txJSON, err := ctx.GetStub().GetState(id); err != nil {
+		var zero T
+		return zero, fmt.Errorf("erro ao obter item %s: %v", id, err)
+	} else if txJSON == nil {
+		var zero T
+		return zero, fmt.Errorf("item %s não encontrado", id)
+	} else {
+		var data T
+		err = json.Unmarshal(txJSON, &data)
+		if err != nil {
+			return data, err
+		}
+		return data, nil
+	}
+}
+
+func (bc *BaseContract[T]) Delete(ctx contractapi.TransactionContextInterface, id string) (bool, error) {
+	if id == "" {
+		return false, fmt.Errorf("ID cannot be empty")
+	}
+	if !bc.Exists(ctx, id) {
+		// If the item does not exist, return true and an error
+		// True because the data does not exist, so no deletion is needed
+		return true, fmt.Errorf("item %s não encontrado", id)
+	}
+	if err := ctx.GetStub().DelState(id); err != nil {
+		// If there was an error during deletion, return false and the error
+		return false, fmt.Errorf("erro ao deletar item %s: %v", id, err)
+	} else {
+		// If the deletion was successful, return true and no error
+		return true, nil
+	}
+}
+
+func (bc *BaseContract[T]) Exists(ctx contractapi.TransactionContextInterface, id string) bool {
+	if stateJSON, err := readState(ctx, id); err != nil {
+		fmt.Printf("erro ao ler estado: %v", err)
+		return false
+	} else if stateJSON == nil {
+		// If the state does not exist, return false
+		return false
+	} else {
+		// If the state exists, return true
+		return true
+	}
+}
+
+func (bc *BaseContract[T]) History(ctx contractapi.TransactionContextInterface, id string) ([]T, error) {
+	resultsIterator, err := ctx.GetStub().GetHistoryForKey(id)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao obter histórico do item %s: %v", id, err)
+	}
+	defer func(resultsIterator shim.HistoryQueryIteratorInterface) {
+		_ = resultsIterator.Close()
+	}(resultsIterator)
+	var history []T
+	for resultsIterator.HasNext() {
+		queryResponse, err := resultsIterator.Next()
+		if err != nil {
+			return nil, fmt.Errorf("erro ao iterar no histórico: %v", err)
+		}
+		var data T
+		if err = json.Unmarshal(queryResponse.Value, &data); err != nil {
+			return nil, fmt.Errorf("erro ao deserializar histórico: %v", err)
+		}
+		history = append(history, data)
+	}
+	return history, nil
+}
+
+func readState(ctx contractapi.TransactionContextInterface, id string) ([]byte, error) {
+	assetJSON, err := ctx.GetStub().GetState(id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read from world state: %w", err)
+	}
+
+	if assetJSON == nil {
+		return nil, fmt.Errorf("the asset %s does not exist", id)
+	}
+
+	return assetJSON, nil
+}
+
+/// smart_contracts/injection.go ///
+package smart_contracts
+
+import (
+	"crypto/rsa"
+	"fmt"
+	"reflect"
+
+	l "github.com/faelmori/logz"
+	"github.com/google/uuid"
+	gl "github.com/rafa-mori/smart_plane/logger"
+	t "github.com/rafa-mori/smart_plane/types"
+)
+
+type BaseContractInfoAPI[T any] struct {
+	Logger            l.Logger `json:"-"`
+	*BaseContractInfo `json:"baseContractInfo,omitempty"`
+
+	PublicKey  *rsa.PublicKey  `json:"publicKey,omitempty"`
+	PrivateKey *rsa.PrivateKey `json:"signature,omitempty"`
+
+	AccountID    uuid.UUID `json:"accountId,omitempty"`    // ID of the account that owns the contract
+	AccessToken  string    `json:"accessToken,omitempty"`  // Optional, used for API access control
+	RefreshToken string    `json:"refreshToken,omitempty"` // Optional, used for API access control
+
+	// Requests will handle validation and other contract-related internal methods.
+	// Internally we ONLY accept a map of this type:
+	//
+	// map[method]*t.ValidationFunc[*T] `json:"requests"`
+	//
+	// Type definition:
+	// type ValidationFunc[T any] struct {
+	//     Priority int
+	//     Func     func(value *T, args ...any) interfaces.IValidationResult
+	//     Result   interfaces.IValidationResult
+	// }
+	Requests map[string]any `json:"requests,omitempty"`
+
+	Error error `json:"error,omitempty"` // Used to store any error that occurs during processing
+}
+
+func NewBaseContractInfoAPI[T any](contractInfo *BaseContractInfo, accountID uuid.UUID, publicKey *rsa.PublicKey, privateKey *rsa.PrivateKey, logger l.Logger) (*BaseContractInfoAPI[T], error) {
+	if logger == nil {
+		logger = l.GetLogger("BaseContractInfoAPI")
+	}
+	if publicKey == nil {
+		gl.Log("error", "Public key cannot be nil")
+		return nil, fmt.Errorf("public key cannot be nil")
+	}
+	if privateKey == nil {
+		gl.Log("error", "Private key cannot be nil")
+		return nil, fmt.Errorf("private key cannot be nil")
+	}
+	if contractInfo == nil {
+		gl.Log("error", "Contract info cannot be nil")
+		return nil, fmt.Errorf("contract info cannot be nil")
+	}
+	if accountID == uuid.Nil {
+		gl.Log("error", "Account ID cannot be nil")
+		return nil, fmt.Errorf("account ID cannot be nil")
+	}
+
+	return &BaseContractInfoAPI[T]{
+		Logger:           logger,
+		BaseContractInfo: contractInfo,
+		PublicKey:        publicKey,
+		PrivateKey:       privateKey,
+		AccountID:        accountID,
+		Error:            nil,
+	}, nil
+}
+
+func (cnt *BaseContractInfoAPI[T]) RegisterRequest(method string, request t.ValidationFunc[*T]) {
+	if cnt.Requests == nil {
+		cnt.Requests = make(map[string]any)
+	}
+	cnt.Requests[method] = request
+}
+
+func (cnt *BaseContractInfoAPI[T]) GetRequest(method string) (t.ValidationFunc[*T], bool) {
+	if cnt.Requests == nil {
+		return t.ValidationFunc[*T]{}, false
+	}
+
+	if req, ok := cnt.Requests[method]; ok {
+		if validationFunc, ok := req.(t.ValidationFunc[*T]); ok {
+			return validationFunc, true
+		}
+	}
+	return t.ValidationFunc[*T]{}, false
+}
+
+func (cnt *BaseContractInfoAPI[T]) GetType() reflect.Type {
+	if cnt == nil {
+		return nil
+	}
+	return reflect.TypeFor[T]()
+}
+
+func (cnt *BaseContractInfoAPI[T]) GetError() error {
+	if cnt == nil {
+		return fmt.Errorf("BaseContractInfoAPI is nil")
+	}
+	if cnt.BaseContractInfo == nil {
+		return fmt.Errorf("BaseContractInfo is nil")
+	}
+	if cnt.PublicKey == nil {
+		return fmt.Errorf("PublicKey is nil")
+	}
+	if cnt.PrivateKey == nil {
+		return fmt.Errorf("PrivateKey is nil")
+	}
+	return nil
+}
+
+func (cnt *BaseContractInfoAPI[T]) SetError(err error) {
+	if cnt == nil {
+		return
+	}
+	if cnt.Error != nil {
+		gl.LogObjLogger(&cnt, "error", "Error already set, overwriting with new error")
+	}
+	cnt.Error = err
+	gl.LogObjLogger(&cnt, "error", fmt.Sprintf("Set error in BaseContractInfoAPI: %s", err))
+}
+
+/// smart_contracts/metadata.go ///
+package smart_contracts
+
+type BaseContractInfo struct {
+	ContractID          string `json:"contractId"`
+	ContractName        string `json:"contractName"`
+	ContractDescription string `json:"contractDescription"`
+	ContractVersion     string `json:"contractVersion"`
+	ContractNamespace   string `json:"contractNamespace"`
+	ContractType        string `json:"contractType"`
+	ContractOwner       string `json:"contractOwner"`
+	ContractStatus      string `json:"contractStatus"`
+	ContractStartDate   string `json:"contractStartDate"`
+	ContractEndDate     string `json:"contractEndDate"`
+}
+
+func NewBaseContractInfo(
+	contractID, contractName, contractDescription, contractVersion,
+	contractNamespace, contractType, contractOwner, contractStatus,
+	contractStartDate, contractEndDate string,
+) *BaseContractInfo {
+	return &BaseContractInfo{
+		ContractID:          contractID,
+		ContractName:        contractName,
+		ContractDescription: contractDescription,
+		ContractVersion:     contractVersion,
+		ContractNamespace:   contractNamespace,
+		ContractType:        contractType,
+		ContractOwner:       contractOwner,
+		ContractStatus:      contractStatus,
+		ContractStartDate:   contractStartDate,
+		ContractEndDate:     contractEndDate,
+	}
+}
+
+/// smart_contracts/smart_plane.go ///
+package smart_contracts
+
+import (
+	"fmt"
+
+	"github.com/hyperledger/fabric-contract-api-go/contractapi"
+	ds "github.com/rafa-mori/smart_documents/data_structures"
+	sd "github.com/rafa-mori/smart_documents/document_base"
+)
+
+type BlockchainManager struct {
+	contracts map[string]contractapi.ContractInterface
+}
+
+func NewBlockchainManager() *BlockchainManager {
+	return &BlockchainManager{
+		contracts: map[string]contractapi.ContractInterface{
+			"ApprovalContract":  &sd.ApprovalContract{},
+			"SignatureContract": &sd.SignatureContract{},
+			"TrafficContract":   &sd.TrafficContract{},
+		},
+	}
+}
+
+func (bm *BlockchainManager) RegisterDocument(contractName, id, content string) error {
+	contract, exists := bm.contracts[contractName]
+	if !exists {
+		return fmt.Errorf("contrato %s não encontrado", contractName)
+	}
+
+	switch c := contract.(type) {
+	case *sd.ApprovalContract:
+		return c.RegisterDocument(nil, id, content)
+	case *sd.TrafficContract:
+		return c.RegisterTrafficDocument(nil, id, content)
+	default:
+		return fmt.Errorf("contrato %s não suporta registro de documentos", contractName)
+	}
+}
+
+func (bm *BlockchainManager) GetDocumentHistory(contractName, id string) ([]string, error) {
+	contract, exists := bm.contracts[contractName]
+	if !exists {
+		return nil, fmt.Errorf("contrato %s não encontrado", contractName)
+	}
+
+	switch c := contract.(type) {
+	case *sd.ApprovalContract:
+		return c.GetDocumentHistory(nil, id)
+	case *sd.SignatureContract:
+		return c.GetDocumentHistory(nil, id)
+	case *sd.TrafficContract:
+		return c.GetDocumentHistory(nil, id)
+	default:
+		return nil, fmt.Errorf("contrato %s não suporta consulta de histórico", contractName)
+	}
+}
+
+func (bm *BlockchainManager) DeleteDocumentState(contractName, id string) error {
+	contract, exists := bm.contracts[contractName]
+	if !exists {
+		return fmt.Errorf("contrato %s não encontrado", contractName)
+	}
+
+	switch c := contract.(type) {
+	case *sd.ApprovalContract:
+		return c.DeleteDocumentState(nil, id)
+	case *sd.SignatureContract:
+		return c.DeleteDocumentState(nil, id)
+	case *sd.TrafficContract:
+		return c.DeleteDocumentState(nil, id)
+	default:
+		return fmt.Errorf("contrato %s não suporta exclusão de estado", contractName)
+	}
+}
+
+func (bm *BlockchainManager) ApproveDocument(contractName, id string) error {
+	contract, exists := bm.contracts[contractName]
+	if !exists {
+		return fmt.Errorf("contrato %s não encontrado", contractName)
+	}
+
+	switch c := contract.(type) {
+	case *sd.ApprovalContract:
+		return c.ApproveDocument(nil, id)
+	default:
+		return fmt.Errorf("contrato %s não suporta aprovação de documentos", contractName)
+	}
+}
+
+func (bm *BlockchainManager) SignDocument(contractName, id, signature string) error {
+	contract, exists := bm.contracts[contractName]
+	if !exists {
+		return fmt.Errorf("contrato %s não encontrado", contractName)
+	}
+
+	switch c := contract.(type) {
+	case *sd.SignatureContract:
+		return c.SignDocument(nil, id, signature)
+	default:
+		return fmt.Errorf("contrato %s não suporta assinatura de documentos", contractName)
+	}
+}
+
+func (bm *BlockchainManager) GetDocumentState(contractName, id string) (*ds.Document, error) {
+	contract, exists := bm.contracts[contractName]
+	if !exists {
+		return nil, fmt.Errorf("contrato %s não encontrado", contractName)
+	}
+
+	switch c := contract.(type) {
+	case *sd.ApprovalContract:
+		return c.GetDocumentState(nil, id)
+	case *sd.SignatureContract:
+		return c.GetDocumentState(nil, id)
+	case *sd.TrafficContract:
+		return c.GetDocumentState(nil, id)
+	default:
+		return nil, fmt.Errorf("contrato %s não suporta consulta de estado", contractName)
+	}
+}
+
+/// smart_contracts/state_content.go ///
+package smart_contracts
+
+import "reflect"
+
+type ContractContent[T any] struct {
+	Status string `json:"status"`
+	Msg    string `json:"msg"`
+	Data   *T     `json:"data"`
+}
+
+func (cnt *ContractContent[T]) GetType() reflect.Type {
+	if cnt == nil {
+		return nil
+	}
+	return reflect.TypeFor[T]()
+}
